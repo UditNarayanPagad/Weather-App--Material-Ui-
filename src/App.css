@@ -445,3 +445,25 @@ h2 button {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
+.humidity {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 6px;
+  font-weight: 500;
+}
+.hours > div {
+  flex-basis: max(108px, calc((100% - 45px) / 6));
+}
+.hour-humidity {
+  color: #405978;
+}
+.details h1 {
+  max-width: 80%;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .details h1 {
+    max-width: 100%;
+  }
+}

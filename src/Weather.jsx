@@ -1,3 +1,4 @@
+import { indianCities, matchesRegion, nearestPlace, normalize } from "./places";
 import { useRef, useEffect, useState } from "react";
 import { Autocomplete, TextField } from "@mui/material";
 import Air from "@mui/icons-material/Air";
@@ -86,7 +87,28 @@ export default function Weather() {
   const [message, setMessage] = useState("");
   const [data, setData] = useState(null);
   const [locating, setLocating] = useState(false);
-  const term = query.trim().toLowerCase();
+  const [local, setLocal] = useState([]);
+  const [locationName, setLocationName] = useState("");
+  const gps = place.name === "Current location";
+  useEffect(() => {
+    if (!gps) return;
+    let active = true;
+    nearestPlace(place).then((name) => {
+      if (active) setLocationName(name);
+    });
+    return () => {
+      active = false;
+    };
+  }, [place, gps]);
+  const displayName = gps ? locationName || place.name : label(place);
+  const [term, ...filters] = query.split(",").map(normalize);
+  useEffect(() => {
+    if (term && !local.length)
+      indianCities()
+        .then(setLocal)
+        .catch(() => {});
+  }, [term, local.length]);
+
   useEffect(() => {
     if (term.length < 2) return;
     const controller = new AbortController();
@@ -112,9 +134,10 @@ export default function Weather() {
   }, [term]);
   const [now, setNow] = useState(Date.now);
   const [failed, setFailed] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [revision, setRevision] = useState(0);
   function refresh() {
-    setFailed(false);
+    setChecking(true);
     setRevision((value) => value + 1);
   }
   useEffect(() => {
@@ -131,18 +154,32 @@ export default function Weather() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 9000);
     let active = true;
+    let timer;
+    setChecking(true);
     forecast(place, controller.signal)
       .then((result) => {
         if (active) {
-          setData(result);
+          const checkedAt = Date.now();
+          setNow(checkedAt);
+          setData((previous) => ({
+            ...result,
+            checkedAt,
+            sameTime: previous?.current.time === result.current.time,
+          }));
           setFailed(false);
         }
       })
       .catch(() => {
         if (active) setFailed(true);
       })
-      .finally(() => clearTimeout(timeout));
-    const timer = setTimeout(refresh, 5 * 60000);
+      .finally(() => {
+        clearTimeout(timeout);
+        if (!active) return;
+        setChecking(false);
+        // Check just after five-minute boundaries, including quarter-hour readings.
+        const period = 5 * 60000;
+        timer = setTimeout(refresh, period - ((Date.now() - 5000) % period));
+      });
     function resume() {
       if (!document.hidden) {
         setNow(Date.now());
@@ -162,6 +199,7 @@ export default function Weather() {
     if (!city) return;
     setData(null);
     setFailed(false);
+    setLocationName("");
     setPlace({ ...city });
     setQuery("");
     setRemote([]);
@@ -193,20 +231,44 @@ export default function Weather() {
       { timeout: 8000 },
     );
   }
-  const matches = [...history, ...cities].filter(
-    (p) =>
-      p.name
-        .toLowerCase()
-        .split(" ")
-        .some((word) => word.startsWith(term)) ||
-      p.name.toLowerCase().startsWith(term),
-  );
-  const options = (term ? [...matches, ...remote] : [...history, ...cities])
-    .filter((p, i, list) => list.findIndex((q) => label(p) === label(q)) === i)
-    .slice(0, 8);
+  const matches = term
+    ? [...history, ...cities, ...local].filter((p) => {
+        const name = normalize(p.name);
+        return (
+          (name.startsWith(term) ||
+            name.split(" ").some((word) => word.startsWith(term))) &&
+          matchesRegion(p, filters)
+        );
+      })
+    : [];
+  const suggestions = term
+    ? [...matches, ...remote.filter((p) => matchesRegion(p, filters))]
+    : [...history, ...cities];
+  if (term)
+    suggestions.sort(
+      (a, b) =>
+        Number(normalize(b.name) === term) - Number(normalize(a.name) === term),
+    );
+  const options = [];
+  for (const p of suggestions) {
+    if (
+      !options.some(
+        (q) =>
+          label(q) === label(p) ||
+          (normalize(q.name) === normalize(p.name) &&
+            Math.abs(q.latitude - p.latitude) < 0.05 &&
+            Math.abs(q.longitude - p.longitude) < 0.05),
+      )
+    )
+      options.push(p);
+    if (options.length === 8) break;
+  }
   const f = unit === "F";
   const temp = (n) => Math.round(f ? n * 1.8 + 32 : n) + "°";
   const c = data?.current;
+  const humidity = Number.isFinite(c?.relative_humidity_2m)
+    ? c.relative_humidity_2m + "%"
+    : "Unavailable";
   const [summary, icon] = condition(c?.weather_code, c?.is_day);
   const min = data && Math.min(...data.days.map((d) => d.low));
   const max = data && Math.max(...data.days.map((d) => d.high));
@@ -306,16 +368,16 @@ export default function Weather() {
         )}
         {!data ? (
           <section role="status">
-            {failed ? (
+            {failed && !checking ? (
               <>
-                Weather unavailable for {place.name}. Check your connection or
+                Weather unavailable for {displayName}. Check your connection or
                 try another city.
                 <button onClick={refresh}>
                   <Refresh /> Retry
                 </button>
               </>
             ) : (
-              <>Loading weather for {place.name}…</>
+              <>Loading weather for {displayName}…</>
             )}
           </section>
         ) : (
@@ -330,8 +392,7 @@ export default function Weather() {
               <div className="details">
                 <h1>
                   <LocationOnOutlined />
-                  {place.name}
-                  {place.country && ", " + place.country}
+                  {displayName}
                 </h1>
                 <time>
                   {new Date(now).toLocaleString("en-GB", {
@@ -345,8 +406,24 @@ export default function Weather() {
                   })}
                 </time>
                 <div className="reading" role="status">
-                  {failed ? "Refresh failed · Last known weather" : "Weather"}{" "}
-                  as of {c.time.replace("T", " ")}
+                  <div>
+                    Weather as of {c.time.replace("T", " ")}
+                    {c.interval > 0 && <> · {c.interval / 60} min interval</>}
+                  </div>
+                  <div>
+                    Last checked{" "}
+                    {new Date(data.checkedAt).toLocaleTimeString("en-GB", {
+                      timeZone: data.timezone,
+                    })}{" "}
+                    · Auto-refresh every 5 min
+                  </div>
+                  {checking
+                    ? "Checking for updates…"
+                    : failed
+                      ? "Refresh failed · Showing previous forecast"
+                      : data.sameTime
+                        ? "Same weather timestamp from Open-Meteo"
+                        : null}
                 </div>
                 <div className="temperature">
                   {temp(c.temperature_2m)}
@@ -359,14 +436,19 @@ export default function Weather() {
                   H: {temp(data.days[0].high)}&emsp; L: {temp(data.days[0].low)}
                 </b>
                 &emsp; Feels like {temp(c.apparent_temperature)}
+                <div className="humidity">
+                  <Opacity fontSize="small" />
+                  Humidity {humidity}
+                </div>
               </div>
               <button
                 className="refresh"
+                disabled={checking}
                 onClick={refresh}
                 title="Refresh weather"
               >
                 <Refresh />
-                {failed ? "Retry" : "Refresh"}
+                {checking ? "Checking…" : failed ? "Retry" : "Refresh"}
               </button>
             </div>
             <div className="grid">
@@ -401,8 +483,12 @@ export default function Weather() {
                         {condition(h.code, h.day)[1]}
                         <b>{temp(h.temp)}</b>
                         <small>
-                          <WaterDrop />
-                          {h.rain}%
+                          <WaterDrop /> Rain{" "}
+                          {Number.isFinite(h.rain) ? h.rain + "%" : "—"}
+                        </small>
+                        <small className="hour-humidity">
+                          Humidity{" "}
+                          {Number.isFinite(h.humidity) ? h.humidity + "%" : "—"}
                         </small>
                       </div>
                     ))}
@@ -415,11 +501,7 @@ export default function Weather() {
                   </h2>
                   <div className="metrics">
                     {[
-                      [
-                        <Opacity key="humidity" />,
-                        "Humidity",
-                        c.relative_humidity_2m + "%",
-                      ],
+                      [<Opacity key="humidity" />, "Humidity", humidity],
                       [
                         <Air key="wind" />,
                         "Wind speed",
@@ -473,12 +555,14 @@ export default function Weather() {
                 ))}
               </section>
             </div>
-            <footer>
-              Weather and geocoding by{" "}
-              <a href="https://open-meteo.com/">Open-Meteo</a>
-            </footer>
           </>
         )}
+        <footer>
+          Weather and search by <a href="https://open-meteo.com/">Open-Meteo</a>{" "}
+          · Adapted place data from{" "}
+          <a href="https://www.geonames.org/">GeoNames</a> (
+          <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)
+        </footer>
       </main>
     </>
   );

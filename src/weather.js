@@ -34,7 +34,7 @@ export const cities = [
 
 export async function lookup(name, signal) {
   const response = await fetch(
-    "https://geocoding-api.open-meteo.com/v1/search?count=6&name=" +
+    "https://geocoding-api.open-meteo.com/v1/search?count=30&name=" +
       encodeURIComponent(name),
     { signal, cache: "no-store" },
   );
@@ -50,7 +50,8 @@ export async function forecast({ latitude, longitude }, signal) {
     forecast_days: 8,
     current:
       "temperature_2m,weather_code,apparent_temperature,relative_humidity_2m,wind_speed_10m,surface_pressure,is_day",
-    hourly: "temperature_2m,weather_code,precipitation_probability,is_day",
+    hourly:
+      "temperature_2m,weather_code,precipitation_probability,relative_humidity_2m,is_day",
     daily:
       "temperature_2m_max,temperature_2m_min,weather_code,uv_index_max,sunrise,sunset",
   });
@@ -61,8 +62,7 @@ export async function forecast({ latitude, longitude }, signal) {
   if (!response.ok) throw Error();
   const { timezone, current: c, hourly: h, daily: d } = await response.json();
   const start = h.time.findIndex((t) => t.slice(0, 13) === c.time.slice(0, 13));
-  if (!timezone || start < 0 || !Number.isFinite(c.relative_humidity_2m))
-    throw Error();
+  if (!timezone || start < 0) throw Error();
   return {
     timezone,
     current: c,
@@ -73,6 +73,7 @@ export async function forecast({ latitude, longitude }, signal) {
       time,
       temp: h.temperature_2m[start + i],
       code: h.weather_code[start + i],
+      humidity: h.relative_humidity_2m?.[start + i],
       rain: h.precipitation_probability[start + i],
       day: h.is_day[start + i],
     })),
