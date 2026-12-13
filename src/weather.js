@@ -36,7 +36,7 @@ export async function lookup(name, signal) {
   const response = await fetch(
     "https://geocoding-api.open-meteo.com/v1/search?count=6&name=" +
       encodeURIComponent(name),
-    { signal },
+    { signal, cache: "no-store" },
   );
   if (!response.ok) throw Error();
   return (await response.json()).results || [];
@@ -56,13 +56,15 @@ export async function forecast({ latitude, longitude }, signal) {
   });
   const response = await fetch(
     "https://api.open-meteo.com/v1/forecast?" + query,
-    { signal },
+    { signal, cache: "no-store" },
   );
   if (!response.ok) throw Error();
-  const { current: c, hourly: h, daily: d } = await response.json();
+  const { timezone, current: c, hourly: h, daily: d } = await response.json();
   const start = h.time.findIndex((t) => t.slice(0, 13) === c.time.slice(0, 13));
-  if (start < 0) throw Error();
+  if (!timezone || start < 0 || !Number.isFinite(c.relative_humidity_2m))
+    throw Error();
   return {
+    timezone,
     current: c,
     uv: d.uv_index_max[0],
     sunrise: d.sunrise[0],
@@ -79,42 +81,6 @@ export async function forecast({ latitude, longitude }, signal) {
       low: d.temperature_2m_min[i],
       high: d.temperature_2m_max[i],
       code: d.weather_code[i],
-    })),
-  };
-}
-
-export function sample({ latitude }) {
-  const temp = Math.round(36 - Math.abs(latitude) * 0.4);
-  const date = new Date();
-  date.setUTCHours(12, 0, 0, 0);
-  const time = (i) => new Date(+date + i * 3600000).toISOString();
-  return {
-    sample: true,
-    current: {
-      time: time(0),
-      temperature_2m: temp,
-      weather_code: 2,
-      is_day: 1,
-      apparent_temperature: temp + 2,
-      relative_humidity_2m: 64,
-      wind_speed_10m: 12,
-      surface_pressure: 1012,
-    },
-    uv: 5,
-    sunrise: "T06:12",
-    sunset: "T18:04",
-    hours: Array.from({ length: 24 }, (_, i) => ({
-      time: time(i),
-      temp: temp - 3 + Math.round(4 * Math.cos(((i - 3) * Math.PI) / 12)),
-      code: [2, 1, 0, 0, 1, 2, 3, 61, 61, 3, 2, 0][i % 12],
-      rain: [10, 5, 0, 0, 5, 15, 35, 70, 65, 25, 10, 0][i % 12],
-      day: i < 6 || i >= 18,
-    })),
-    days: [2, 0, 61, 3, 95, 1, 0].map((code, i) => ({
-      time: time(i * 24),
-      code,
-      high: temp + [2, 4, -1, 0, -2, 2, 3][i],
-      low: temp - [6, 5, 8, 7, 9, 6, 5][i],
     })),
   };
 }

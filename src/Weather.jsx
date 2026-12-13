@@ -20,7 +20,7 @@ import Opacity from "@mui/icons-material/Opacity";
 import WbTwilight from "@mui/icons-material/WbTwilight";
 import MyLocation from "@mui/icons-material/MyLocation";
 import Landscape from "./InfoBox";
-import { cities, lookup, forecast, sample } from "./weather";
+import { cities, lookup, forecast } from "./weather";
 
 function condition(code, day = 1) {
   if (code >= 95)
@@ -110,27 +110,58 @@ export default function Weather() {
       controller.abort();
     };
   }, [term]);
+  const [now, setNow] = useState(Date.now);
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  function refresh() {
+    setFailed(false);
+    setRevision((value) => value + 1);
+  }
+  useEffect(() => {
+    let timer;
+    function tick() {
+      const time = Date.now();
+      setNow(time);
+      timer = setTimeout(tick, 60000 - (time % 60000));
+    }
+    tick();
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 9000);
     let active = true;
     forecast(place, controller.signal)
       .then((result) => {
-        if (active) setData(result);
+        if (active) {
+          setData(result);
+          setFailed(false);
+        }
       })
       .catch(() => {
-        if (active) setData(sample(place));
+        if (active) setFailed(true);
       })
       .finally(() => clearTimeout(timeout));
+    const timer = setTimeout(refresh, 5 * 60000);
+    function resume() {
+      if (!document.hidden) {
+        setNow(Date.now());
+        refresh();
+      }
+    }
+    document.addEventListener("visibilitychange", resume);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", resume);
+      clearTimeout(timer);
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [place]);
+  }, [place, revision]);
   function choose(city) {
     if (!city) return;
     setData(null);
+    setFailed(false);
     setPlace({ ...city });
     setQuery("");
     setRemote([]);
@@ -274,7 +305,19 @@ export default function Weather() {
           </div>
         )}
         {!data ? (
-          <section role="status">Loading weather for {place.name}…</section>
+          <section role="status">
+            {failed ? (
+              <>
+                Weather unavailable for {place.name}. Check your connection or
+                try another city.
+                <button onClick={refresh}>
+                  <Refresh /> Retry
+                </button>
+              </>
+            ) : (
+              <>Loading weather for {place.name}…</>
+            )}
+          </section>
         ) : (
           <>
             <div
@@ -290,12 +333,21 @@ export default function Weather() {
                   {place.name}
                   {place.country && ", " + place.country}
                 </h1>
-                {format(c.time, {
-                  weekday: "long",
-                  month: "long",
-                  day: "numeric",
-                })}{" "}
-                · {clock(c.time)} {data.sample ? "" : "local time"}
+                <time>
+                  {new Date(now).toLocaleString("en-GB", {
+                    timeZone: data.timezone,
+                    weekday: "long",
+                    month: "long",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    timeZoneName: "short",
+                  })}
+                </time>
+                <div className="reading" role="status">
+                  {failed ? "Refresh failed · Last known weather" : "Weather"}{" "}
+                  as of {c.time.replace("T", " ")}
+                </div>
                 <div className="temperature">
                   {temp(c.temperature_2m)}
                   <div>
@@ -310,11 +362,11 @@ export default function Weather() {
               </div>
               <button
                 className="refresh"
-                onClick={() => choose(place)}
+                onClick={refresh}
                 title="Refresh weather"
               >
                 <Refresh />
-                {data.sample ? "Sample data · Retry" : "Refresh"}
+                {failed ? "Retry" : "Refresh"}
               </button>
             </div>
             <div className="grid">
@@ -422,9 +474,6 @@ export default function Weather() {
               </section>
             </div>
             <footer>
-              {data.sample
-                ? "Live forecast unavailable. All values shown are illustrative. "
-                : ""}
               Weather and geocoding by{" "}
               <a href="https://open-meteo.com/">Open-Meteo</a>
             </footer>

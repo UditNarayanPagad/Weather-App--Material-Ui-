@@ -441,3 +441,7 @@ h2 button {
     scroll-behavior: smooth;
   }
 }
+.reading {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
