@@ -1,74 +1,436 @@
-import React, { useEffect, useState } from 'react'
-import TextField from '@mui/material/TextField';
-import Button from '@mui/material/Button';
-import InfoBox from './InfoBox';
-import Alert from '@mui/material/Alert';
+import { useRef, useEffect, useState } from "react";
+import { Autocomplete, TextField } from "@mui/material";
+import Air from "@mui/icons-material/Air";
+import WaterDrop from "@mui/icons-material/WaterDrop";
+import LightMode from "@mui/icons-material/LightMode";
+import Cloud from "@mui/icons-material/Cloud";
+import CloudQueue from "@mui/icons-material/CloudQueue";
+import NightsStay from "@mui/icons-material/NightsStay";
+import Thunderstorm from "@mui/icons-material/Thunderstorm";
+import AcUnit from "@mui/icons-material/AcUnit";
+import LocationOnOutlined from "@mui/icons-material/LocationOnOutlined";
+import Refresh from "@mui/icons-material/Refresh";
+import Search from "@mui/icons-material/Search";
+import Schedule from "@mui/icons-material/Schedule";
+import CalendarMonth from "@mui/icons-material/CalendarMonth";
+import History from "@mui/icons-material/History";
+import Speed from "@mui/icons-material/Speed";
+import Thermostat from "@mui/icons-material/Thermostat";
+import Opacity from "@mui/icons-material/Opacity";
+import WbTwilight from "@mui/icons-material/WbTwilight";
+import MyLocation from "@mui/icons-material/MyLocation";
+import Landscape from "./InfoBox";
+import { cities, lookup, forecast, sample } from "./weather";
 
-const Weather = () => {
-    const [city, setcity] = useState("");
+function condition(code, day = 1) {
+  if (code >= 95)
+    return ["Thunderstorms", <Thunderstorm key="storm" htmlColor="#586f99" />];
+  if ((code >= 71 && code <= 77) || code >= 85)
+    return ["Snow", <AcUnit key="snow" htmlColor="#66bcee" />];
+  if (code >= 51)
+    return [
+      "Rain",
+      <span key="rain" className="rain">
+        <Cloud />
+      </span>,
+    ];
+  if (code >= 45) return ["Fog", <Air key="fog" />];
+  if (code === 3)
+    return ["Overcast", <Cloud key="cloud" htmlColor="#96afc7" />];
+  const sun = day ? (
+    <LightMode key="sun" htmlColor="#ffb325" />
+  ) : (
+    <NightsStay key="moon" htmlColor="#8793cd" />
+  );
+  return code
+    ? [
+        "Partly cloudy",
+        <span key="partly" className="partly">
+          {sun}
+          <Cloud />
+        </span>,
+      ]
+    : [day ? "Sunny" : "Clear", sun];
+}
+function read(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function save(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    return;
+  }
+}
+const label = (p) => [p.name, p.admin1, p.country].filter(Boolean).join(", ");
+const clock = (t) => t.split("T")[1].slice(0, 5);
+const format = (t, options) =>
+  new Date(t.slice(0, 10) + "T12:00").toLocaleDateString("en-US", options);
 
-    const [update, setupdate] = useState({
-        city : "City_Name",
-        temp : 15,
-        feels_like : 14,
-        min_temp : 13,
-        max_temp : 17,
-        humidity : 42,
-        sky : "clean",
-        show : true
-    })
-
-    let Api_Url = "https://api.openweathermap.org/data/2.5/weather?";
-    let Api_Key = "3b4a2eca44f0c08a45cce04bc35ccff4";
-
-    async function apiCall(city){
-      let response = await fetch(`${Api_Url}q=${city}&appid=${Api_Key}&units=metric`);
-      let jsonFormat = await response.json();
-     console.log(jsonFormat)
-      let details = {
-        city : jsonFormat.name,
-        temp : jsonFormat.main.temp,
-        feels_like : jsonFormat.main.feels_like,
-        min_temp : jsonFormat.main.temp_min,
-        max_temp : jsonFormat.main.temp_max,
-        humidity : jsonFormat.main.humidity,
-        sky : jsonFormat.weather[0].description,
-        show : true
-      }
-
-      setupdate((prev)=>{
-        return {...prev,...details}
+export default function Weather() {
+  const hours = useRef(null);
+  function scrollHours(direction) {
+    hours.current.scrollBy({
+      left: direction * hours.current.clientWidth * 0.85,
+    });
+  }
+  const [history, setHistory] = useState(() => read("recent", []));
+  const [place, setPlace] = useState(history[0] || cities[0]);
+  const [unit, setUnit] = useState(() => read("degrees", "C"));
+  const [query, setQuery] = useState("");
+  const [remote, setRemote] = useState([]);
+  const [message, setMessage] = useState("");
+  const [data, setData] = useState(null);
+  const [locating, setLocating] = useState(false);
+  const term = query.trim().toLowerCase();
+  useEffect(() => {
+    if (term.length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        lookup(term, controller.signal)
+          .then((results) => {
+            if (!controller.signal.aborted) {
+              setRemote(results);
+              setMessage("No matching cities");
+            }
+          })
+          .catch(() => {
+            if (!controller.signal.aborted)
+              setMessage("Online search unavailable. Try a major city.");
+          }),
+      250,
+    );
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [term]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    let active = true;
+    forecast(place, controller.signal)
+      .then((result) => {
+        if (active) setData(result);
       })
-    }
-    useEffect(()=>{
-      apiCall('Bhubaneswar');
-    },[])
-    
-    function trackValue(event){
-        setcity(event.target.value);
-    }
-    function prevVal(event){
-        event.preventDefault();
-        apiCall(city);
-        setcity('');
-    }
-
+      .catch(() => {
+        if (active) setData(sample(place));
+      })
+      .finally(() => clearTimeout(timeout));
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [place]);
+  function choose(city) {
+    if (!city) return;
+    setData(null);
+    setPlace({ ...city });
+    setQuery("");
+    setRemote([]);
+    if (city.name === "Current location") return;
+    const next = [
+      city,
+      ...history.filter((p) => label(p) !== label(city)),
+    ].slice(0, 6);
+    setHistory(next);
+    save("recent", next);
+  }
+  function locate() {
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocating(false);
+        choose({
+          name: "Current location",
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        });
+      },
+      () => {
+        setLocating(false);
+        window.alert(
+          "Location unavailable. Allow location access or search by city.",
+        );
+      },
+      { timeout: 8000 },
+    );
+  }
+  const matches = [...history, ...cities].filter(
+    (p) =>
+      p.name
+        .toLowerCase()
+        .split(" ")
+        .some((word) => word.startsWith(term)) ||
+      p.name.toLowerCase().startsWith(term),
+  );
+  const options = (term ? [...matches, ...remote] : [...history, ...cities])
+    .filter((p, i, list) => list.findIndex((q) => label(p) === label(q)) === i)
+    .slice(0, 8);
+  const f = unit === "F";
+  const temp = (n) => Math.round(f ? n * 1.8 + 32 : n) + "°";
+  const c = data?.current;
+  const [summary, icon] = condition(c?.weather_code, c?.is_day);
+  const min = data && Math.min(...data.days.map((d) => d.low));
+  const max = data && Math.max(...data.days.map((d) => d.high));
   return (
     <>
-    <h1>Know your Weather conditions Here!</h1>
-    <form action="" onSubmit={prevVal}>
-    <TextField label="Search City" id="standard-basic" variant="standard" required value={city} onChange={trackValue}/>
-    <br /><br />
-    <Button variant="contained" type='submit'>Search</Button>
-    </form>
-    <br />
-    <Alert severity="info">Some City's data may not be accessed! Please Enter a valid City Name</Alert>
-    <br />
-    <div style={{display:"flex",justifyContent:"center"}}>
-    <InfoBox detail={update}/>
-    </div>
+      <header>
+        <nav>
+          <strong>
+            <CloudQueue />
+            Skyline
+          </strong>
+          <Autocomplete
+            className="search"
+            options={options}
+            filterOptions={(x) => x}
+            openOnFocus
+            autoHighlight
+            getOptionLabel={label}
+            value={null}
+            inputValue={query}
+            noOptionsText={
+              term.length < 2 ? "Type another letter" : message || "Searching…"
+            }
+            onInputChange={(_, v, reason) => {
+              if (reason !== "reset") {
+                setQuery(v);
+                setRemote([]);
+                setMessage("");
+              }
+            }}
+            onChange={(_, p) => choose(p)}
+            renderOption={(props, p) => (
+              <li {...props} key={label(p)}>
+                {history.includes(p) ? <History /> : <LocationOnOutlined />}
+                {label(p)}
+              </li>
+            )}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                placeholder="Search city or town"
+                inputProps={{
+                  ...params.inputProps,
+                  "aria-label": "Search city",
+                }}
+                InputProps={{
+                  ...params.InputProps,
+                  startAdornment: <Search />,
+                }}
+              />
+            )}
+          />
+          {navigator.geolocation && (
+            <button
+              disabled={locating}
+              onClick={locate}
+              title="Use my location"
+            >
+              <MyLocation />
+            </button>
+          )}
+          <div className="units">
+            {["C", "F"].map((u) => (
+              <button
+                key={u}
+                aria-pressed={unit === u}
+                onClick={() => {
+                  setUnit(u);
+                  save("degrees", u);
+                }}
+              >
+                °{u}
+              </button>
+            ))}
+          </div>
+        </nav>
+      </header>
+      <main>
+        {history.length > 0 && (
+          <div className="recent">
+            <History fontSize="small" />
+            Recent
+            {history.map((p) => (
+              <button key={label(p)} title={label(p)} onClick={() => choose(p)}>
+                {p.name}
+              </button>
+            ))}
+            <button
+              onClick={() => {
+                save("recent", []);
+                setHistory([]);
+              }}
+            >
+              Clear
+            </button>
+          </div>
+        )}
+        {!data ? (
+          <section role="status">Loading weather for {place.name}…</section>
+        ) : (
+          <>
+            <div
+              className={
+                "hero " +
+                (!c.is_day ? "night" : c.weather_code >= 3 ? "gray" : "")
+              }
+            >
+              <Landscape />
+              <div className="details">
+                <h1>
+                  <LocationOnOutlined />
+                  {place.name}
+                  {place.country && ", " + place.country}
+                </h1>
+                {format(c.time, {
+                  weekday: "long",
+                  month: "long",
+                  day: "numeric",
+                })}{" "}
+                · {clock(c.time)} {data.sample ? "" : "local time"}
+                <div className="temperature">
+                  {temp(c.temperature_2m)}
+                  <div>
+                    {icon}
+                    {summary}
+                  </div>
+                </div>
+                <b>
+                  H: {temp(data.days[0].high)}&emsp; L: {temp(data.days[0].low)}
+                </b>
+                &emsp; Feels like {temp(c.apparent_temperature)}
+              </div>
+              <button
+                className="refresh"
+                onClick={() => choose(place)}
+                title="Refresh weather"
+              >
+                <Refresh />
+                {data.sample ? "Sample data · Retry" : "Refresh"}
+              </button>
+            </div>
+            <div className="grid">
+              <div className="left">
+                <section>
+                  <h2>
+                    <Schedule />
+                    Hourly forecast
+                    <button
+                      className="previous"
+                      aria-label="Earlier hours"
+                      onClick={() => scrollHours(-1)}
+                    >
+                      ‹
+                    </button>
+                    <button
+                      aria-label="Later hours"
+                      onClick={() => scrollHours(1)}
+                    >
+                      ›
+                    </button>
+                  </h2>
+                  <div
+                    ref={hours}
+                    className="hours"
+                    tabIndex={0}
+                    key={label(place)}
+                  >
+                    {data.hours.map((h, i) => (
+                      <div key={i}>
+                        {i ? clock(h.time) : "Now"}
+                        {condition(h.code, h.day)[1]}
+                        <b>{temp(h.temp)}</b>
+                        <small>
+                          <WaterDrop />
+                          {h.rain}%
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+                <section>
+                  <h2>
+                    <Thermostat />
+                    Today’s details
+                  </h2>
+                  <div className="metrics">
+                    {[
+                      [
+                        <Opacity key="humidity" />,
+                        "Humidity",
+                        c.relative_humidity_2m + "%",
+                      ],
+                      [
+                        <Air key="wind" />,
+                        "Wind speed",
+                        f
+                          ? Math.round(c.wind_speed_10m * 0.62137) + " mph"
+                          : c.wind_speed_10m + " km/h",
+                      ],
+                      [<LightMode key="uv" />, "Max UV index", data.uv],
+                      [
+                        <Speed key="pressure" />,
+                        "Pressure",
+                        Math.round(c.surface_pressure) + " hPa",
+                      ],
+                      [
+                        <WbTwilight key="rise" />,
+                        "Sunrise",
+                        clock(data.sunrise),
+                      ],
+                      [<WbTwilight key="set" />, "Sunset", clock(data.sunset)],
+                    ].map(([symbol, title, value]) => (
+                      <div key={title}>
+                        {symbol}
+                        {title}
+                        <b>{value}</b>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </div>
+              <section>
+                <h2>
+                  <CalendarMonth />
+                  7-day forecast
+                </h2>
+                {data.days.map((d, i) => (
+                  <div className="day" key={i} title={condition(d.code)[0]}>
+                    {i ? format(d.time, { weekday: "short" }) : "Today"}
+                    {condition(d.code)[1]}
+                    <span>{temp(d.low)}</span>
+                    <div>
+                      <i
+                        style={{
+                          left: (100 * (d.low - min)) / (max - min || 1) + "%",
+                          width:
+                            (100 * (d.high - d.low)) / (max - min || 1) + "%",
+                        }}
+                      />
+                    </div>
+                    <b>{temp(d.high)}</b>
+                  </div>
+                ))}
+              </section>
+            </div>
+            <footer>
+              {data.sample
+                ? "Live forecast unavailable. All values shown are illustrative. "
+                : ""}
+              Weather and geocoding by{" "}
+              <a href="https://open-meteo.com/">Open-Meteo</a>
+            </footer>
+          </>
+        )}
+      </main>
     </>
-  )
+  );
 }
-
-export default Weather
